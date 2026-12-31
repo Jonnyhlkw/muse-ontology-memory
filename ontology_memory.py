@@ -158,7 +158,7 @@ class OntologyMemory:
                     g[t[i:i+n]] = g.get(t[i:i+n], 0) + 1
             return g
         docs = [dict(r) for r in self.c.execute(
-            "SELECT subj,rel,obj,source,confidence FROM facts WHERE valid_to IS NULL")]
+            "SELECT subj,rel,obj,source,confidence,valid_from FROM facts WHERE valid_to IS NULL")]
         if not docs: return []
         dg = [grams(f"{d['subj']} {d['rel']} {d['obj']}") for d in docs]
         df = {}
@@ -171,7 +171,15 @@ class OntologyMemory:
         for d, g in zip(docs, dg):
             dv = vec(g); dn = math.sqrt(sum(v*v for v in dv.values())) or 1
             score = sum(qv[k] * dv.get(k, 0) for k in qv) / (qn * dn)
-            if score > 0: scored.append({**d, "score": round(score, 3)})
+            # Rank by relevance x confidence x recency: a fresh, sure
+            # fact beats a stale guess with the same wording.
+            from datetime import date
+            try:
+                age = max((date.today() - date.fromisoformat(d["valid_from"])).days, 0)
+            except Exception:
+                age = 0
+            rank = score * d["confidence"] * (0.5 ** (age / 180))
+            if score > 0: scored.append({**d, "score": round(rank, 3)})
         return sorted(scored, key=lambda x: -x["score"])[:top]
 
 if __name__ == "__main__":
