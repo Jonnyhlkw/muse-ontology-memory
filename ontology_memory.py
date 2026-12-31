@@ -12,7 +12,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(subj, rel, obj);
 """
 
 DEFAULT_TYPES = [("Person",None),("Agent",None),("Project",None),("Tool",None),
- ("Platform",None),("Account",None),("Rule",None),("Failure",None),("Task",None)]
+ ("Platform","Tool"),("Channel","Platform"),("Account",None),("Rule",None),
+ ("Failure",None),("Task",None),("Deadline",None),("Quota",None)]
 DEFAULT_RELATIONS = [
  ("worksOn","Person","Project","workedOnBy",0,0),("workedOnBy","Project","Person","worksOn",0,0),
  ("uses","Agent","Tool","usedBy",0,0),("usedBy","Tool","Agent","uses",0,0),
@@ -20,7 +21,10 @@ DEFAULT_RELATIONS = [
  ("hasAccount","Person","Account","accountOf",0,0),("accountOf","Account","Person","hasAccount",0,0),
  ("blockedBy","Project","Failure","blocks",0,0),("blocks","Failure","Project","blockedBy",0,0),
  ("governedBy","Project","Rule","governs",0,0),("governs","Rule","Project","governedBy",0,0),
- ("relatedTo","Project","Project","relatedTo",0,1)]
+ ("relatedTo","Project","Project","relatedTo",0,1),
+ ("expiresOn","Account","Deadline",None,0,0),("hasQuota","Account","Quota",None,0,0),
+ ("claimedFrom","Account","Platform",None,0,0),("publishesOn","Project","Platform",None,0,0),
+ ("sellsOn","Project","Platform",None,0,0)]
 
 class OntologyMemory:
     def __init__(self, path="brain.db"):
@@ -66,6 +70,13 @@ class OntologyMemory:
         intervals, duplicate active facts, and cycles in transitive relations."""
         issues = []
         entities = {r["id"]: r["type"] for r in self.c.execute("SELECT id,type FROM entities")}
+        parents = {r["name"]: r["parent"] for r in self.c.execute("SELECT name,parent FROM types")}
+        def is_a(actual, expected):
+            seen = set()
+            while actual and actual not in seen:
+                if actual == expected: return True
+                seen.add(actual); actual = parents.get(actual)
+            return False
         relations = {r["name"]: dict(r) for r in self.c.execute("SELECT * FROM relations")}
         facts = [dict(r) for r in self.c.execute("SELECT * FROM facts")]
         seen = {}
@@ -78,7 +89,7 @@ class OntologyMemory:
                 actual = entities.get(f[side])
                 if actual is None:
                     issues.append({"kind": "unknown_entity", "fact": f["id"], "detail": f[side]})
-                elif expected and actual != expected:
+                elif expected and not is_a(actual, expected):
                     issues.append({"kind": "type_violation", "fact": f["id"],
                                    "detail": f"{f[side]} is {actual}, {f['rel']} expects {expected} on {side}"})
             if f["valid_to"] and f["valid_to"] <= f["valid_from"]:
@@ -112,8 +123,10 @@ class OntologyMemory:
         return [f"{n} [{t}] {c} facts" for n, t, c in rows]
 
     def search(self, text):
+        # Quote each term so hyphens/dates are literal, not FTS syntax.
+        q = " ".join('"' + t.replace('"', '""') + '"' for t in text.split())
         return [dict(r) for r in self.c.execute(
-          "SELECT subj,rel,obj FROM facts_fts WHERE facts_fts MATCH ?", (text,))]
+          "SELECT subj,rel,obj FROM facts_fts WHERE facts_fts MATCH ?", (q,))]
 
 if __name__ == "__main__":
     m = OntologyMemory(":memory:")
