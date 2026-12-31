@@ -83,7 +83,7 @@ class OntologyMemory:
           "WITH RECURSIVE reach(a,b,d) AS ("
           " SELECT subj,obj,1 FROM facts WHERE rel=? AND valid_to IS NULL"
           " UNION SELECT reach.a,f.obj,reach.d+1 FROM reach JOIN facts f"
-          "   ON f.subj=reach.b AND f.rel=? AND f.valid_to IS NULL)"
+          "   ON f.subj=reach.b AND f.rel=? AND f.valid_to IS NULL AND reach.d<6)"
           " SELECT a AS subj, ? AS rel, b AS obj, d AS depth FROM reach", (rel, rel, rel))]
     def check_consistency(self):
         """Audit explicit facts before trusting inference. Returns list of issues;
