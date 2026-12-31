@@ -7,7 +7,7 @@ infer, it cannot tell current truth from expired belief, and the same
 fact written two ways becomes two unrelated notes.
 
 This is a clean-room implementation of the "Ontology SQLite" idea
-(inspired by a community experiment): typed entities, typed relations
+(inspired by @hAru_mAki_ch's Ontology SQLite experiment on X: https://x.com/hAru_mAki_ch/status/2138279358381133925): typed entities, typed relations
 with declared domain/range/inverse/transitivity, and bitemporal facts,
 all in a single SQLite file. No API key, no extra downloads, pure SQL.
 
@@ -52,3 +52,11 @@ facts first and returns a list of issues (empty = clean): unknown entities
 or relations, domain/range type violations, invalid validity intervals,
 duplicate active facts, and cycles in transitive relations. Run it before
 trusting inferred results; fix the seed, not the inference.
+
+
+## Credits
+
+The Ontology SQLite idea and the original experiment (17 types, 20 relations,
+51 explicit relations inferring 1,944) are by [@hAru_mAki_ch](https://x.com/hAru_mAki_ch):
+https://x.com/hAru_mAki_ch/status/2138279358381133925
+This repository is a clean-room implementation built from that idea.
