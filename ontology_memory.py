@@ -284,6 +284,29 @@ class OntologyMemory:
             "SELECT type,COUNT(*) AS entities FROM entities GROUP BY type ORDER BY entities DESC")]
         return {"relations": by_rel, "types": by_type}
 
+    def retention(self, entity, half_life_days=30):
+        """Mnemos-style forgetting curve: strength decays with time
+        since last recall, each hit re-strengthens. Distinguishes
+        stored-firmly from recallable-now, which heat alone cannot."""
+        import math
+        from datetime import date
+        row = self.c.execute("SELECT hits,last_hit FROM heat WHERE entity=?",
+                             (self.resolve(entity),)).fetchone()
+        if not row: return {"entity": entity, "strength": 0.0, "hits": 0}
+        hits, last = row
+        age = (date.today() - date.fromisoformat(last)).days if last else 999
+        strength = min(1.0, hits / 5) * math.exp(-age / half_life_days)
+        return {"entity": entity, "strength": round(strength, 3), "hits": hits, "age_days": age}
+    def distill_candidates(self, below=0.1):
+        """Lesson distillation queue: facts fading below threshold
+        should be distilled into a Rule before archiving, not just
+        dropped. Returns the queue; the agent writes the lesson."""
+        out = []
+        for (e,) in self.c.execute("SELECT id FROM entities"):
+            r = self.retention(e)
+            if r["hits"] > 0 and r["strength"] < below:
+                out.append(r)
+        return sorted(out, key=lambda x: x["strength"])
     def export_json(self):
         """Portable dump: entities, facts, aliases. Your memory is
         yours, one file in, one JSON out, no lock-in."""
