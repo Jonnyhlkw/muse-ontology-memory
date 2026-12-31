@@ -42,3 +42,13 @@ Run the demo: `python3 ontology_memory.py`
 ## License
 
 MIT
+
+
+## Consistency check
+
+Inference amplifies whatever you feed it: one wrong seed fact can fan out
+into many wrong inferred ones. `check_consistency()` audits the explicit
+facts first and returns a list of issues (empty = clean): unknown entities
+or relations, domain/range type violations, invalid validity intervals,
+duplicate active facts, and cycles in transitive relations. Run it before
+trusting inferred results; fix the seed, not the inference.

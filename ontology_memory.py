@@ -59,6 +59,46 @@ class OntologyMemory:
           " UNION SELECT reach.a,f.obj,reach.d+1 FROM reach JOIN facts f"
           "   ON f.subj=reach.b AND f.rel=? AND f.valid_to IS NULL)"
           " SELECT a AS subj, ? AS rel, b AS obj, d AS depth FROM reach", (rel, rel, rel))]
+    def check_consistency(self):
+        """Audit explicit facts before trusting inference. Returns list of issues;
+        empty list means clean. Inference amplifies errors, so check the seeds:
+        unknown entities/relations, domain/range type violations, bad validity
+        intervals, duplicate active facts, and cycles in transitive relations."""
+        issues = []
+        entities = {r["id"]: r["type"] for r in self.c.execute("SELECT id,type FROM entities")}
+        relations = {r["name"]: dict(r) for r in self.c.execute("SELECT * FROM relations")}
+        facts = [dict(r) for r in self.c.execute("SELECT * FROM facts")]
+        seen = {}
+        for f in facts:
+            rel = relations.get(f["rel"])
+            if rel is None:
+                issues.append({"kind": "unknown_relation", "fact": f["id"], "detail": f["rel"]})
+                continue
+            for side, expected in (("subj", rel["domain"]), ("obj", rel["range"])):
+                actual = entities.get(f[side])
+                if actual is None:
+                    issues.append({"kind": "unknown_entity", "fact": f["id"], "detail": f[side]})
+                elif expected and actual != expected:
+                    issues.append({"kind": "type_violation", "fact": f["id"],
+                                   "detail": f"{f[side]} is {actual}, {f['rel']} expects {expected} on {side}"})
+            if f["valid_to"] and f["valid_to"] <= f["valid_from"]:
+                issues.append({"kind": "bad_interval", "fact": f["id"],
+                               "detail": f"{f['valid_from']}..{f['valid_to']}"})
+            if f["valid_to"] is None:
+                key = (f["subj"], f["rel"], f["obj"])
+                if key in seen:
+                    issues.append({"kind": "duplicate_active", "fact": f["id"],
+                                   "detail": f"duplicates fact {seen[key]}"})
+                seen[key] = f["id"]
+        for name, rel in relations.items():
+            if rel["transitive"]:
+                for row in self.infer_transitive(name):
+                    if row["subj"] == row["obj"]:
+                        issues.append({"kind": "transitive_cycle", "fact": None,
+                                       "detail": f"{row['subj']} {name} itself via depth {row['depth']}"})
+                        break
+        return issues
+
     def search(self, text):
         return [dict(r) for r in self.c.execute(
           "SELECT subj,rel,obj FROM facts_fts WHERE facts_fts MATCH ?", (text,))]
@@ -71,3 +111,4 @@ if __name__ == "__main__":
     print("explicit:", m.query(subj="alice"))
     print("inverse :", m.infer_inverse())
     print("search  :", m.search("sqlite"))
+    print("check   :", m.check_consistency() or "clean")
