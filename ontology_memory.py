@@ -238,7 +238,7 @@ class OntologyMemory:
         believing both."""
         # Only functional relations can contradict; hasAccount/uses
         # are legitimately multi-valued.
-        functional = ("expiresOn", "hasQuota", "governedBy", "claimedFrom", "sellsOn")
+        functional = ("expiresOn", "hasQuota", "claimedFrom", "sellsOn")  # governedBy is multi-valued: one project, many rules
         rows = self.c.execute(
             "SELECT subj,rel,GROUP_CONCAT(obj) AS objs,COUNT(*) AS n FROM facts "
             "WHERE valid_to IS NULL AND rel IN (%s) GROUP BY subj,rel HAVING n>1"
