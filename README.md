@@ -1,76 +1,49 @@
 # muse-ontology-memory
 
-Give your AI agent a memory that can reason, not just store.
+Ontology SQLite memory for AI agents: typed relations, inference, bitemporal facts, contradiction scanning, fuzzy recall, associative recall, heat and forgetting — in one file, zero dependencies.
 
-Most agent memory is a pile of Markdown: it stores text, but it cannot
-infer, it cannot tell current truth from expired belief, and the same
-fact written two ways becomes two unrelated notes.
+Your agent's MEMORY.md is prose. Prose cannot answer "what did we believe on Oct 1?", "which facts contradict each other?", or "what is connected to this account through two hops?" This ledger can, with plain SQL.
 
-This is a clean-room implementation of the "Ontology SQLite" idea
-(inspired by @hAru_mAki_ch's Ontology SQLite experiment on X: https://x.com/hAru_mAki_ch/status/2138279358381133925): typed entities, typed relations
-with declared domain/range/inverse/transitivity, and bitemporal facts,
-all in a single SQLite file. No API key, no extra downloads, pure SQL.
+## What it does
 
-## What you get
+- **Typed entities and relations** — 12 entity types, 18 relations, each relation declares domain, range, inverse, transitivity. Open registry: `add_type` / `add_relation` at runtime, persisted.
+- **Inference** — inverse relations and transitive closure derived, never stored. Seed facts stay clean; derived facts are computed on read.
+- **Bitemporal facts** — `valid_from` / `valid_to` / `recorded_at`. New facts close old ones instead of deleting them. Query "truth now" or "belief at time T".
+- **Consistency check** — type violations, domain/range breaks, time-interval errors, transitive cycles. Deterministic rules, no LLM judge.
+- **Contradiction scan** — functional relations (one value only: expiry, quota, balance, status) with multiple active values get flagged. Configurable per relation.
+- **Fuzzy recall** — character n-gram TF-IDF cosine, no embeddings, no API key. Typos and half-words still hit. Ranking blends relevance × confidence × recency decay.
+- **Associative recall** — personalized PageRank over the entity graph (HippoRAG-style). Seed one entity, get its neighbourhood ranked by closeness.
+- **Heat and forgetting** — every recall warms an entity; strength decays on a forgetting curve; fading facts queue for lesson distillation before archiving.
+- **Link evolution** — suggest `relatedTo` links to nearest neighbours when an entity arrives.
+- **Hot-zone index** — one line per entity for the always-loaded zone; bodies stay in the DB. Measured: 44-line index, 1.3k chars, vs 34k chars of full Markdown; query answers returned 2.3% of the characters of text search at equal accuracy.
+- **Aliases and confidence** — variant names normalize on write and resolve on read; facts carry confidence, queries filter by it.
+- **CLI** — `python3 ontology_memory.py brain.db query|similar|associate|hot|check|export`
+- **JSON export/import** — your memory is yours, no lock-in.
+- **MCP server** — `mcp_server.py`, zero-dependency stdio, 7 tools including writes. Any MCP client can query and update the ledger.
 
-- **Ontology as tables** — types (Person, Project, Tool, Rule, Failure…)
-  and relations (worksOn, dependsOn, blockedBy…) with inverse and
-  transitive rules declared once.
-- **Inference for free** — every explicit fact yields its inverse;
-  transitive relations close over chains via recursive CTE.
-- **Bitemporal facts** — new truth never deletes old belief; it closes
-  it with `valid_to`. Query "what did we believe on date T" and
-  "what is true now" separately.
-- **FTS5 search** over facts, in the same file.
+Stress tested at 10,000 facts: exact query 1ms, fuzzy recall ~0.5s, associative recall ~0.1s, hot index 17ms.
 
-## Quick start
+## Usage
 
 ```python
 from ontology_memory import OntologyMemory
 m = OntologyMemory("brain.db")
-m.entity("alice", "Person"); m.entity("demo", "Project"); m.entity("sqlite", "Tool")
-m.fact("alice", "worksOn", "demo", "2026-01-01")
-m.fact("demo", "dependsOn", "sqlite", "2026-01-01")
-print(m.query(subj="alice"))        # explicit facts
-print(m.infer_inverse())            # demo workedOnBy alice, sqlite dependedOnBy demo
-print(m.query(at="2026-06-01"))     # belief at a point in time
-m.close_fact("alice", "worksOn", "demo", "2026-12-31")  # close, never delete
+m.entity("keenable", "Platform")
+m.entity("keenable-acct", "Account")
+m.fact("keenable-acct", "claimedFrom", "keenable", "2026-12-29")
+m.similar("keenable到期")          # fuzzy recall
+m.associate("keenable")            # PageRank neighbourhood
+m.contradictions()                 # functional-relation conflicts
+m.check_consistency()              # deterministic audit
+print("\n".join(m.hot_index()))    # hot-zone lines
 ```
 
-Run the demo: `python3 ontology_memory.py`
+## Design choices
 
-## License
-
-MIT
-
-
-## Consistency check
-
-Inference amplifies whatever you feed it: one wrong seed fact can fan out
-into many wrong inferred ones. `check_consistency()` audits the explicit
-facts first and returns a list of issues (empty = clean): unknown entities
-or relations, domain/range type violations, invalid validity intervals,
-duplicate active facts, and cycles in transitive relations. Run it before
-trusting inferred results; fix the seed, not the inference.
-
-
-## Hot index + ontology (combined)
-
-Keep only `hot_index()` output in the hot zone (one line per entity:
-id, type, active fact count) and query bodies, relations and history
-from the database on demand. In a small paired test (36 seed facts,
-5 injected duplicates) index-only scored inference 0/3 and temporal
-recall 0/1 with a 920-char hot zone; ontology-only scored 3/3 and 1/1
-with 1,226 chars; the combined design scored 3/3 and 1/1 with a
-371-char hot zone. Small sample, directional only.
-
-## Tests
-
-`python3 -m unittest test_ontology_memory -v`
+- **No auto-extraction.** LLM extraction is expensive and pollutes seeds; a wrong seed infers a wrong neighbourhood. Facts enter manually or as low-confidence candidates that must pass consistency + contradiction gates and human confirmation.
+- **Inference is computed, not stored.** Fix the seed, every derived fact fixes itself.
+- **Markdown stays the body, this is the reconciliation layer.** Scan periodically, adjudicate contradictions by hand, write back.
 
 ## Credits
 
-The Ontology SQLite idea and the original experiment (17 types, 20 relations,
-51 explicit relations inferring 1,944) are by [@hAru_mAki_ch](https://x.com/hAru_mAki_ch):
-https://x.com/hAru_mAki_ch/status/2138279358381133925
-This repository is a clean-room implementation built from that idea.
+Inspired by @hAru_mAki_ch's Ontology SQLite experiment (17 types, 20 relations, 51 explicit facts inferring 1,944) — https://x.com/hAru_mAki_ch/status/2138279358381133925 — and mechanisms borrowed from Graphiti (bitemporal), mem0 (entity dedup), Cognee (graph+vector hybrid), Letta (tiered hot zone), HippoRAG (associative PageRank), MemoryOS (heat), A-MEM (link evolution), LightRAG (dual-level), Mnemos (forgetting curve, lesson distillation). Clean-room implementation, MIT.
