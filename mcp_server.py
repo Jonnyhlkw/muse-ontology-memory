@@ -11,6 +11,8 @@ TOOLS = [
  {"name":"memory_similar","description":"Fuzzy recall","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},
  {"name":"memory_associate","description":"Associative recall from a seed entity","inputSchema":{"type":"object","properties":{"seed":{"type":"string"}},"required":["seed"]}},
  {"name":"memory_hot","description":"Hot-zone index lines","inputSchema":{"type":"object","properties":{}}},
+ {"name":"memory_add_fact","description":"Add a fact (subj, rel, obj, valid_from)","inputSchema":{"type":"object","properties":{"subj":{"type":"string"},"rel":{"type":"string"},"obj":{"type":"string"},"valid_from":{"type":"string"},"confidence":{"type":"number"}},"required":["subj","rel","obj","valid_from"]}},
+ {"name":"memory_add_entity","description":"Add an entity","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"type":{"type":"string"}},"required":["id","type"]}},
  {"name":"memory_check","description":"Consistency + contradiction scan","inputSchema":{"type":"object","properties":{}}},
 ]
 def call(name, args):
@@ -18,6 +20,9 @@ def call(name, args):
     if name=="memory_similar": return m.similar(args["text"])
     if name=="memory_associate": return m.associate(args["seed"])
     if name=="memory_hot": return m.hot_index()
+    if name=="memory_add_entity": m.entity(args["id"],args["type"]); return {"ok":True}
+    if name=="memory_add_fact":
+        m.fact(args["subj"],args["rel"],args["obj"],args["valid_from"],confidence=args.get("confidence",1.0)); return {"ok":True}
     if name=="memory_check": return {"consistency":m.check_consistency() or "clean","contradictions":m.contradictions()}
     raise ValueError(name)
 for line in sys.stdin:

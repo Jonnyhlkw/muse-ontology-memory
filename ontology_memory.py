@@ -232,13 +232,21 @@ class OntologyMemory:
                         key=lambda x: -x[1])
         return [{"entity": n, "score": v} for n, v in ranked[:top]]
 
+    def add_type(self, name, parent=None):
+        """Open type registry: real memory invents types (BlockedAccount,
+        Location...) faster than any fixed list. Register at runtime."""
+        self.types[name] = parent
+    def add_relation(self, name, domain, range_, inverse=None, transitive=False, functional=False):
+        self.relations[name] = (domain, range_, inverse, transitive)
+        if functional and name not in self.functional_relations:
+            self.functional_relations.append(name)
     def contradictions(self):
         """Same subject+relation, multiple active objects: the classic
         new-fact-vs-old-fact fight. Surface it instead of silently
         believing both."""
         # Only functional relations can contradict; hasAccount/uses
         # are legitimately multi-valued.
-        functional = ("expiresOn", "hasQuota", "claimedFrom", "sellsOn")  # governedBy is multi-valued: one project, many rules
+        functional = tuple(self.functional_relations)
         rows = self.c.execute(
             "SELECT subj,rel,GROUP_CONCAT(obj) AS objs,COUNT(*) AS n FROM facts "
             "WHERE valid_to IS NULL AND rel IN (%s) GROUP BY subj,rel HAVING n>1"
