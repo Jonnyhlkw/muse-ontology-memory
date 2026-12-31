@@ -226,6 +226,40 @@ class OntologyMemory:
                         key=lambda x: -x[1])
         return [{"entity": n, "score": v} for n, v in ranked[:top]]
 
+    def contradictions(self):
+        """Same subject+relation, multiple active objects: the classic
+        new-fact-vs-old-fact fight. Surface it instead of silently
+        believing both."""
+        rows = self.c.execute(
+            "SELECT subj,rel,GROUP_CONCAT(obj) AS objs,COUNT(*) AS n FROM facts "
+            "WHERE valid_to IS NULL GROUP BY subj,rel HAVING n>1")
+        return [dict(r) for r in rows]
+    def evolve_links(self, entity, threshold=0.3):
+        """A-MEM-style link evolution: when an entity arrives or
+        changes, suggest relatedTo links to its nearest neighbours
+        by fuzzy similarity, so the graph rewires itself."""
+        hits = self.similar(entity, top=10)
+        out = []
+        for h in hits:
+            for cand in (h["subj"], h["obj"]):
+                if cand != entity and h["score"] >= threshold:
+                    out.append({"from": entity, "to": cand, "score": h["score"]})
+        seen, uniq = set(), []
+        for o in sorted(out, key=lambda x: -x["score"]):
+            if o["to"] not in seen:
+                seen.add(o["to"]); uniq.append(o)
+        return uniq[:5]
+    def themes(self):
+        """LightRAG-style dual level: entity level is query/similar,
+        theme level groups active facts by relation and type so
+        whole-corpus questions get a map, not a pile."""
+        by_rel = [dict(r) for r in self.c.execute(
+            "SELECT rel,COUNT(*) AS facts FROM facts WHERE valid_to IS NULL "
+            "GROUP BY rel ORDER BY facts DESC")]
+        by_type = [dict(r) for r in self.c.execute(
+            "SELECT type,COUNT(*) AS entities FROM entities GROUP BY type ORDER BY entities DESC")]
+        return {"relations": by_rel, "types": by_type}
+
 if __name__ == "__main__":
     m = OntologyMemory(":memory:")
     m.entity("alice","Person"); m.entity("demo","Project"); m.entity("sqlite","Tool")
