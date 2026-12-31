@@ -36,11 +36,15 @@ class OntologyMemory:
     def __init__(self, path="brain.db"):
         self.c = sqlite3.connect(path)
         self.functional_relations = ["expiresOn", "hasQuota", "claimedFrom", "sellsOn"]
-        self.types = dict(TYPES); self.relations = dict(RELATIONS); self.c.row_factory = sqlite3.Row
+        self.c.row_factory = sqlite3.Row
         self.c.executescript(SCHEMA)
         cols = [r[1] for r in self.c.execute("PRAGMA table_info(facts)")]
         if "confidence" not in cols:
             self.c.execute("ALTER TABLE facts ADD COLUMN confidence REAL DEFAULT 1.0")
+        rcols = [r[1] for r in self.c.execute("PRAGMA table_info(relations)")]
+        if "functional" not in rcols:
+            self.c.execute("ALTER TABLE relations ADD COLUMN functional INTEGER DEFAULT 0")
+            self.c.execute("UPDATE relations SET functional=1 WHERE name IN ('expiresOn','hasQuota','claimedFrom','sellsOn')")
         self.c.executemany("INSERT OR IGNORE INTO types VALUES (?,?)", DEFAULT_TYPES)
         self.c.executemany("INSERT OR IGNORE INTO relations VALUES (?,?,?,?,?,?)", DEFAULT_RELATIONS)
         self.c.commit()
@@ -235,20 +239,20 @@ class OntologyMemory:
         return [{"entity": n, "score": v} for n, v in ranked[:top]]
 
     def add_type(self, name, parent=None):
-        """Open type registry: real memory invents types (BlockedAccount,
-        Location...) faster than any fixed list. Register at runtime."""
-        self.types[name] = parent
+        """Open type registry: real memory invents types faster than
+        any fixed list. Register at runtime, persisted in the DB."""
+        self.c.execute("INSERT OR IGNORE INTO types VALUES (?,?)", (name, parent)); self.c.commit()
     def add_relation(self, name, domain, range_, inverse=None, transitive=False, functional=False):
-        self.relations[name] = (domain, range_, inverse, transitive)
-        if functional and name not in self.functional_relations:
-            self.functional_relations.append(name)
+        self.c.execute("INSERT OR IGNORE INTO relations(name,domain,range,inverse,transitive,symmetric,functional) VALUES (?,?,?,?,?,0,?)",
+                       (name, domain, range_, inverse, int(transitive), int(functional))); self.c.commit()
     def contradictions(self):
         """Same subject+relation, multiple active objects: the classic
         new-fact-vs-old-fact fight. Surface it instead of silently
         believing both."""
         # Only functional relations can contradict; hasAccount/uses
         # are legitimately multi-valued.
-        functional = tuple(self.functional_relations)
+        functional = tuple(r[0] for r in self.c.execute(
+            "SELECT name FROM relations WHERE functional=1"))
         rows = self.c.execute(
             "SELECT subj,rel,GROUP_CONCAT(obj) AS objs,COUNT(*) AS n FROM facts "
             "WHERE valid_to IS NULL AND rel IN (%s) GROUP BY subj,rel HAVING n>1"
