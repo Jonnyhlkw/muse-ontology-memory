@@ -34,7 +34,9 @@ DEFAULT_RELATIONS = [
 
 class OntologyMemory:
     def __init__(self, path="brain.db"):
-        self.c = sqlite3.connect(path); self.c.row_factory = sqlite3.Row
+        self.c = sqlite3.connect(path)
+        self.functional_relations = ["expiresOn", "hasQuota", "claimedFrom", "sellsOn"]
+        self.types = dict(TYPES); self.relations = dict(RELATIONS); self.c.row_factory = sqlite3.Row
         self.c.executescript(SCHEMA)
         cols = [r[1] for r in self.c.execute("PRAGMA table_info(facts)")]
         if "confidence" not in cols:
