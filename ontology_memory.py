@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS facts(id INTEGER PRIMARY KEY, subj TEXT, rel TEXT, ob
   confidence REAL DEFAULT 1.0);
 CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(subj, rel, obj);
 CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY, entity TEXT);
+CREATE TABLE IF NOT EXISTS heat(entity TEXT PRIMARY KEY, hits INTEGER DEFAULT 0, last_hit TEXT);
 """
 
 DEFAULT_TYPES = [("Person",None),("Agent",None),("Project",None),("Tool",None),
@@ -66,7 +67,9 @@ class OntologyMemory:
             if val: q += f" AND {col}=?"; args.append(val)
         if at: q += " AND valid_from<=? AND (valid_to IS NULL OR valid_to>?)"; args += [at, at]
         else: q += " AND valid_to IS NULL"
-        return [dict(r) for r in self.c.execute(q, args)]
+        rows = [dict(r) for r in self.c.execute(q, args)]
+        self.touch(*{r["subj"] for r in rows} | {r["obj"] for r in rows})
+        return rows
     def infer_inverse(self):
         """Every explicit fact yields its inverse relation for free."""
         return [dict(r) for r in self.c.execute(
@@ -126,6 +129,23 @@ class OntologyMemory:
                         break
         return issues
 
+    def touch(self, *entities):
+        """MemoryOS-style heat: every recall warms the entity. Hot
+        entities stay in the hot zone, cold ones become eviction
+        candidates instead of bloating memory forever."""
+        from datetime import date
+        for e in entities:
+            e = self.resolve(e)
+            self.c.execute("INSERT INTO heat VALUES (?,1,?) ON CONFLICT(entity) "
+                           "DO UPDATE SET hits=hits+1, last_hit=excluded.last_hit",
+                           (e, date.today().isoformat()))
+        self.c.commit()
+    def heat_report(self, cold_below=1):
+        rows = self.c.execute(
+            "SELECT e.id, COALESCE(h.hits,0) AS hits, h.last_hit FROM entities e "
+            "LEFT JOIN heat h ON h.entity=e.id ORDER BY hits DESC, e.id")
+        return [{"entity": r[0], "hits": r[1], "last_hit": r[2],
+                 "cold": r[1] <= cold_below} for r in rows]
     def hot_index(self):
         """Index layer: the only thing that belongs in the hot zone
         (e.g. MEMORY.md). One line per entity: id, type, active fact
