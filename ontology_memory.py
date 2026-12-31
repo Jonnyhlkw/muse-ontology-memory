@@ -146,6 +146,34 @@ class OntologyMemory:
           "FROM facts_fts JOIN facts f ON f.id=facts_fts.rowid "
           "WHERE facts_fts MATCH ? AND f.valid_to IS NULL", (q,))]
 
+    def similar(self, text, top=5):
+        """Fuzzy retrieval: character n-gram TF-IDF cosine over active
+        facts, no embeddings, no API key. Catches typos, synonyms and
+        half-remembered names that exact FTS misses."""
+        import math
+        def grams(t):
+            t = t.lower(); g = {}
+            for n in (2, 3):
+                for i in range(len(t) - n + 1):
+                    g[t[i:i+n]] = g.get(t[i:i+n], 0) + 1
+            return g
+        docs = [dict(r) for r in self.c.execute(
+            "SELECT subj,rel,obj,source,confidence FROM facts WHERE valid_to IS NULL")]
+        if not docs: return []
+        dg = [grams(f"{d['subj']} {d['rel']} {d['obj']}") for d in docs]
+        df = {}
+        for g in dg:
+            for k in g: df[k] = df.get(k, 0) + 1
+        def vec(g):
+            return {k: v * math.log(1 + len(docs) / df.get(k, 1)) for k, v in g.items()}
+        qv = vec(grams(text)); qn = math.sqrt(sum(v*v for v in qv.values())) or 1
+        scored = []
+        for d, g in zip(docs, dg):
+            dv = vec(g); dn = math.sqrt(sum(v*v for v in dv.values())) or 1
+            score = sum(qv[k] * dv.get(k, 0) for k in qv) / (qn * dn)
+            if score > 0: scored.append({**d, "score": round(score, 3)})
+        return sorted(scored, key=lambda x: -x["score"])[:top]
+
 if __name__ == "__main__":
     m = OntologyMemory(":memory:")
     m.entity("alice","Person"); m.entity("demo","Project"); m.entity("sqlite","Tool")
