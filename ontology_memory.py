@@ -270,7 +270,43 @@ class OntologyMemory:
             "SELECT type,COUNT(*) AS entities FROM entities GROUP BY type ORDER BY entities DESC")]
         return {"relations": by_rel, "types": by_type}
 
-if __name__ == "__main__":
+    def export_json(self):
+        """Portable dump: entities, facts, aliases. Your memory is
+        yours, one file in, one JSON out, no lock-in."""
+        import json
+        return json.dumps({
+            "entities": [dict(r) for r in self.c.execute("SELECT id,type,label FROM entities")],
+            "facts": [dict(r) for r in self.c.execute(
+                "SELECT subj,rel,obj,valid_from,valid_to,source,confidence FROM facts")],
+            "aliases": [dict(r) for r in self.c.execute("SELECT alias,entity FROM aliases")],
+        }, ensure_ascii=False, indent=1)
+    @classmethod
+    def import_json(cls, path, text):
+        import json
+        data = json.loads(text); m = cls(path)
+        for e in data["entities"]: m.entity(e["id"], e["type"], e.get("label"))
+        for a in data.get("aliases", []): m.alias(a["alias"], a["entity"])
+        for f in data["facts"]:
+            m.fact(f["subj"], f["rel"], f["obj"], f["valid_from"], f["valid_to"],
+                   source=f.get("source", "import"), confidence=f.get("confidence", 1.0))
+        return m
+
+def _cli():
+    import sys, json
+    if len(sys.argv) < 3:
+        print("usage: ontology_memory.py <db> query|similar|associate|hot|check|export [args...]")
+        return
+    m = OntologyMemory(sys.argv[1]); cmd = sys.argv[2]
+    if cmd == "query": print(json.dumps(m.query(subj=sys.argv[3] if len(sys.argv) > 3 else None), ensure_ascii=False, indent=1))
+    elif cmd == "similar": print(json.dumps(m.similar(" ".join(sys.argv[3:])), ensure_ascii=False, indent=1))
+    elif cmd == "associate": print(json.dumps(m.associate(sys.argv[3]), ensure_ascii=False, indent=1))
+    elif cmd == "hot": print("\n".join(m.hot_index()))
+    elif cmd == "check": print(m.check_consistency() or "clean", m.contradictions() or "no contradictions")
+    elif cmd == "export": print(m.export_json())
+
+if __name__ == "__main__" and len(__import__("sys").argv) > 1:
+    _cli()
+elif __name__ == "__main__":
     m = OntologyMemory(":memory:")
     m.entity("alice","Person"); m.entity("demo","Project"); m.entity("sqlite","Tool")
     m.fact("alice","worksOn","demo","2026-01-01")
