@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS facts(id INTEGER PRIMARY KEY, subj TEXT, rel TEXT, ob
 CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(subj, rel, obj);
 CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY, entity TEXT);
 CREATE TABLE IF NOT EXISTS heat(entity TEXT PRIMARY KEY, hits INTEGER DEFAULT 0, last_hit TEXT);
+CREATE INDEX IF NOT EXISTS idx_facts_subj ON facts(subj, valid_to);
+CREATE INDEX IF NOT EXISTS idx_facts_obj ON facts(obj, valid_to);
+CREATE INDEX IF NOT EXISTS idx_facts_rel ON facts(rel, valid_to);
 """
 
 DEFAULT_TYPES = [("Person",None),("Agent",None),("Project",None),("Tool",None),
@@ -152,10 +155,13 @@ class OntologyMemory:
         count. Bodies, relations and history stay in the database and
         are queried on demand, so the hot zone grows with the number
         of entities, not the number of facts."""
-        rows = self.c.execute(
-            "SELECT e.id, e.type, COUNT(f.id) FROM entities e "
-            "LEFT JOIN facts f ON (f.subj=e.id OR f.obj=e.id) "
-            "AND f.valid_to IS NULL GROUP BY e.id ORDER BY e.type, e.id")
+        counts = {}
+        for (name,) in self.c.execute(
+                "SELECT subj FROM facts WHERE valid_to IS NULL "
+                "UNION ALL SELECT obj FROM facts WHERE valid_to IS NULL"):
+            counts[name] = counts.get(name, 0) + 1
+        rows = [(r[0], r[1], counts.get(r[0], 0)) for r in self.c.execute(
+            "SELECT id, type FROM entities ORDER BY type, id")]
         return [f"{n} [{t}] {c} facts" for n, t, c in rows]
 
     def search(self, text):
