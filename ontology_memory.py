@@ -230,9 +230,13 @@ class OntologyMemory:
         """Same subject+relation, multiple active objects: the classic
         new-fact-vs-old-fact fight. Surface it instead of silently
         believing both."""
+        # Only functional relations can contradict; hasAccount/uses
+        # are legitimately multi-valued.
+        functional = ("expiresOn", "hasQuota", "governedBy", "claimedFrom", "sellsOn")
         rows = self.c.execute(
             "SELECT subj,rel,GROUP_CONCAT(obj) AS objs,COUNT(*) AS n FROM facts "
-            "WHERE valid_to IS NULL GROUP BY subj,rel HAVING n>1")
+            "WHERE valid_to IS NULL AND rel IN (%s) GROUP BY subj,rel HAVING n>1"
+            % ",".join("?" * len(functional)), functional)
         return [dict(r) for r in rows]
     def evolve_links(self, entity, threshold=0.3):
         """A-MEM-style link evolution: when an entity arrives or
