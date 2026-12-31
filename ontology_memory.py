@@ -182,6 +182,30 @@ class OntologyMemory:
             if score > 0: scored.append({**d, "score": round(rank, 3)})
         return sorted(scored, key=lambda x: -x["score"])[:top]
 
+    def associate(self, seed, top=8, alpha=0.85, steps=30):
+        """HippoRAG-style associative recall: personalized PageRank over
+        the entity graph. Seed one entity, get everything it is
+        connected to through chains, ranked by closeness. Multi-hop
+        questions stop needing hand-written joins."""
+        seed = self.resolve(seed)
+        edges = {}
+        for r in self.c.execute("SELECT subj,obj FROM facts WHERE valid_to IS NULL"):
+            edges.setdefault(r[0], []).append(r[1])
+            edges.setdefault(r[1], []).append(r[0])
+        if seed not in edges: return []
+        score = {seed: 1.0}
+        for _ in range(steps):
+            nxt = {seed: 1 - alpha}
+            for node, val in score.items():
+                nbrs = edges.get(node, [])
+                if not nbrs: continue
+                share = alpha * val / len(nbrs)
+                for nb in nbrs: nxt[nb] = nxt.get(nb, 0) + share
+            score = nxt
+        ranked = sorted(((n, round(v, 4)) for n, v in score.items() if n != seed),
+                        key=lambda x: -x[1])
+        return [{"entity": n, "score": v} for n, v in ranked[:top]]
+
 if __name__ == "__main__":
     m = OntologyMemory(":memory:")
     m.entity("alice","Person"); m.entity("demo","Project"); m.entity("sqlite","Tool")
