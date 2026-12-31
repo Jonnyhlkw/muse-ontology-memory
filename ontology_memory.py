@@ -38,7 +38,8 @@ class OntologyMemory:
     def fact(self, subj, rel, obj, valid_from, valid_to=None, source="manual"):
         cur = self.c.execute("INSERT INTO facts(subj,rel,obj,valid_from,valid_to,source) VALUES (?,?,?,?,?,?)",
                              (subj, rel, obj, valid_from, valid_to, source))
-        self.c.execute("INSERT INTO facts_fts VALUES (?,?,?)", (subj, rel, obj)); self.c.commit()
+        self.c.execute("INSERT INTO facts_fts(rowid,subj,rel,obj) VALUES (?,?,?,?)",
+                       (cur.lastrowid, subj, rel, obj)); self.c.commit()
         return cur.lastrowid
     def close_fact(self, subj, rel, obj, valid_to):
         """Bitemporal close: never delete, just end validity."""
@@ -126,7 +127,9 @@ class OntologyMemory:
         # Quote each term so hyphens/dates are literal, not FTS syntax.
         q = " ".join('"' + t.replace('"', '""') + '"' for t in text.split())
         return [dict(r) for r in self.c.execute(
-          "SELECT subj,rel,obj FROM facts_fts WHERE facts_fts MATCH ?", (q,))]
+          "SELECT f.subj,f.rel,f.obj,f.valid_from,f.valid_to,f.source "
+          "FROM facts_fts JOIN facts f ON f.id=facts_fts.rowid "
+          "WHERE facts_fts MATCH ? AND f.valid_to IS NULL", (q,))]
 
 if __name__ == "__main__":
     m = OntologyMemory(":memory:")
