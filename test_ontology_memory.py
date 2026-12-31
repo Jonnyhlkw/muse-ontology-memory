@@ -1,0 +1,34 @@
+import unittest
+from ontology_memory import OntologyMemory
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.m = OntologyMemory(":memory:")
+        for n,t in [("alice","Person"),("demo","Project"),("lib","Project"),("sqlite","Tool")]:
+            self.m.entity(n,t)
+        self.m.fact("alice","worksOn","demo","2026-01-01")
+        self.m.fact("demo","dependsOn","lib","2026-01-01")
+        self.m.fact("lib","dependsOn","sqlite","2026-01-01")
+    def test_inverse(self):
+        self.assertIn({"subj":"demo","rel":"workedOnBy","obj":"alice"}, self.m.infer_inverse())
+    def test_transitive(self):
+        pairs={(r["subj"],r["obj"]) for r in self.m.infer_transitive("dependsOn")}
+        self.assertIn(("demo","sqlite"), pairs)
+    def test_bitemporal(self):
+        self.m.fact("alice","worksOn","lib","2025-01-01","2025-06-01")
+        then={r["obj"] for r in self.m.query(subj="alice",at="2025-03-01")}
+        now={r["obj"] for r in self.m.query(subj="alice",at="2026-06-01")}
+        self.assertEqual(then,{"lib"}); self.assertEqual(now,{"demo"})
+    def test_consistency_catches_duplicate(self):
+        self.m.fact("alice","worksOn","demo","2026-02-01")
+        kinds={i["kind"] for i in self.m.check_consistency()}
+        self.assertIn("duplicate_active", kinds)
+    def test_hot_index_is_entity_sized(self):
+        idx=self.m.hot_index()
+        self.assertEqual(len(idx),4)
+        self.assertTrue(any("alice" in l for l in idx))
+    def test_search(self):
+        self.assertTrue(self.m.search("sqlite"))
+
+if __name__=="__main__":
+    unittest.main()

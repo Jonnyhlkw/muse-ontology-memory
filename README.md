@@ -54,6 +54,20 @@ duplicate active facts, and cycles in transitive relations. Run it before
 trusting inferred results; fix the seed, not the inference.
 
 
+## Hot index + ontology (combined)
+
+Keep only `hot_index()` output in the hot zone (one line per entity:
+id, type, active fact count) and query bodies, relations and history
+from the database on demand. In a small paired test (36 seed facts,
+5 injected duplicates) index-only scored inference 0/3 and temporal
+recall 0/1 with a 920-char hot zone; ontology-only scored 3/3 and 1/1
+with 1,226 chars; the combined design scored 3/3 and 1/1 with a
+371-char hot zone. Small sample, directional only.
+
+## Tests
+
+`python3 -m unittest test_ontology_memory -v`
+
 ## Credits
 
 The Ontology SQLite idea and the original experiment (17 types, 20 relations,

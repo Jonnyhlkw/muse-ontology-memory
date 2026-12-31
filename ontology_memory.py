@@ -99,6 +99,18 @@ class OntologyMemory:
                         break
         return issues
 
+    def hot_index(self):
+        """Index layer: the only thing that belongs in the hot zone
+        (e.g. MEMORY.md). One line per entity: id, type, active fact
+        count. Bodies, relations and history stay in the database and
+        are queried on demand, so the hot zone grows with the number
+        of entities, not the number of facts."""
+        rows = self.c.execute(
+            "SELECT e.id, e.type, COUNT(f.id) FROM entities e "
+            "LEFT JOIN facts f ON (f.subj=e.id OR f.obj=e.id) "
+            "AND f.valid_to IS NULL GROUP BY e.id ORDER BY e.type, e.id")
+        return [f"{n} [{t}] {c} facts" for n, t, c in rows]
+
     def search(self, text):
         return [dict(r) for r in self.c.execute(
           "SELECT subj,rel,obj FROM facts_fts WHERE facts_fts MATCH ?", (text,))]
