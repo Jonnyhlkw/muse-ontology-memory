@@ -46,7 +46,7 @@ class OntologyMemory:
             self.c.execute("ALTER TABLE relations ADD COLUMN functional INTEGER DEFAULT 0")
             self.c.execute("UPDATE relations SET functional=1 WHERE name IN ('expiresOn','hasQuota','claimedFrom','sellsOn')")
         self.c.executemany("INSERT OR IGNORE INTO types VALUES (?,?)", DEFAULT_TYPES)
-        self.c.executemany("INSERT OR IGNORE INTO relations VALUES (?,?,?,?,?,?)", DEFAULT_RELATIONS)
+        self.c.executemany("INSERT OR IGNORE INTO relations(name,domain,range,inverse,transitive,symmetric) VALUES (?,?,?,?,?,?)", DEFAULT_RELATIONS)
         self.c.commit()
     def entity(self, eid, etype, label=None):
         self.c.execute("INSERT OR REPLACE INTO entities VALUES (?,?,?)", (eid, etype, label or eid)); self.c.commit()
