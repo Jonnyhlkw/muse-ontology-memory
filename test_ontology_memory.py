@@ -30,5 +30,13 @@ class T(unittest.TestCase):
     def test_search(self):
         self.assertTrue(self.m.search("sqlite"))
 
+    def test_alias_and_confidence(self):
+        self.m.alias("SQLite3","sqlite")
+        self.m.fact("demo","dependsOn","SQLite3","2026-02-01",confidence=0.5)
+        rows=self.m.query(obj="sqlite")
+        self.assertTrue(any(r["confidence"]==0.5 for r in rows))
+        sure=self.m.query(obj="sqlite",min_confidence=0.9)
+        self.assertTrue(all(r["confidence"]>=0.9 for r in sure))
+
 if __name__=="__main__":
     unittest.main()

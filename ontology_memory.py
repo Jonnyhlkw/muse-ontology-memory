@@ -7,8 +7,10 @@ CREATE TABLE IF NOT EXISTS relations(name TEXT PRIMARY KEY, domain TEXT, range T
   inverse TEXT, transitive INTEGER DEFAULT 0, symmetric INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY, type TEXT, label TEXT);
 CREATE TABLE IF NOT EXISTS facts(id INTEGER PRIMARY KEY, subj TEXT, rel TEXT, obj TEXT,
-  valid_from TEXT, valid_to TEXT, recorded_at TEXT DEFAULT (datetime('now')), source TEXT);
+  valid_from TEXT, valid_to TEXT, recorded_at TEXT DEFAULT (datetime('now')), source TEXT,
+  confidence REAL DEFAULT 1.0);
 CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(subj, rel, obj);
+CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY, entity TEXT);
 """
 
 DEFAULT_TYPES = [("Person",None),("Agent",None),("Project",None),("Tool",None),
@@ -30,14 +32,25 @@ class OntologyMemory:
     def __init__(self, path="brain.db"):
         self.c = sqlite3.connect(path); self.c.row_factory = sqlite3.Row
         self.c.executescript(SCHEMA)
+        cols = [r[1] for r in self.c.execute("PRAGMA table_info(facts)")]
+        if "confidence" not in cols:
+            self.c.execute("ALTER TABLE facts ADD COLUMN confidence REAL DEFAULT 1.0")
         self.c.executemany("INSERT OR IGNORE INTO types VALUES (?,?)", DEFAULT_TYPES)
         self.c.executemany("INSERT OR IGNORE INTO relations VALUES (?,?,?,?,?,?)", DEFAULT_RELATIONS)
         self.c.commit()
     def entity(self, eid, etype, label=None):
         self.c.execute("INSERT OR REPLACE INTO entities VALUES (?,?,?)", (eid, etype, label or eid)); self.c.commit()
-    def fact(self, subj, rel, obj, valid_from, valid_to=None, source="manual"):
-        cur = self.c.execute("INSERT INTO facts(subj,rel,obj,valid_from,valid_to,source) VALUES (?,?,?,?,?,?)",
-                             (subj, rel, obj, valid_from, valid_to, source))
+    def alias(self, alias, entity):
+        """Map a variant name to the canonical entity id, so the same
+        thing never lands twice under two spellings."""
+        self.c.execute("INSERT OR REPLACE INTO aliases VALUES (?,?)", (alias.lower(), entity)); self.c.commit()
+    def resolve(self, name):
+        row = self.c.execute("SELECT entity FROM aliases WHERE alias=?", (name.lower(),)).fetchone()
+        return row[0] if row else name
+    def fact(self, subj, rel, obj, valid_from, valid_to=None, source="manual", confidence=1.0):
+        subj, obj = self.resolve(subj), self.resolve(obj)
+        cur = self.c.execute("INSERT INTO facts(subj,rel,obj,valid_from,valid_to,source,confidence) VALUES (?,?,?,?,?,?,?)",
+                             (subj, rel, obj, valid_from, valid_to, source, confidence))
         self.c.execute("INSERT INTO facts_fts(rowid,subj,rel,obj) VALUES (?,?,?,?)",
                        (cur.lastrowid, subj, rel, obj)); self.c.commit()
         return cur.lastrowid
@@ -45,8 +58,10 @@ class OntologyMemory:
         """Bitemporal close: never delete, just end validity."""
         self.c.execute("UPDATE facts SET valid_to=? WHERE subj=? AND rel=? AND obj=? AND valid_to IS NULL",
                        (valid_to, subj, rel, obj)); self.c.commit()
-    def query(self, subj=None, rel=None, obj=None, at=None):
-        q = "SELECT subj,rel,obj,valid_from,valid_to FROM facts WHERE 1=1"; args=[]
+    def query(self, subj=None, rel=None, obj=None, at=None, min_confidence=0.0):
+        if subj: subj = self.resolve(subj)
+        if obj: obj = self.resolve(obj)
+        q = "SELECT subj,rel,obj,valid_from,valid_to,source,confidence FROM facts WHERE confidence>=?"; args=[min_confidence]
         for col,val in (("subj",subj),("rel",rel),("obj",obj)):
             if val: q += f" AND {col}=?"; args.append(val)
         if at: q += " AND valid_from<=? AND (valid_to IS NULL OR valid_to>?)"; args += [at, at]
