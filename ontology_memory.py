@@ -1,0 +1,73 @@
+"""Ontology SQLite memory: typed entities, typed relations, bitemporal facts, pure SQL."""
+import sqlite3
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS types(name TEXT PRIMARY KEY, parent TEXT);
+CREATE TABLE IF NOT EXISTS relations(name TEXT PRIMARY KEY, domain TEXT, range TEXT,
+  inverse TEXT, transitive INTEGER DEFAULT 0, symmetric INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY, type TEXT, label TEXT);
+CREATE TABLE IF NOT EXISTS facts(id INTEGER PRIMARY KEY, subj TEXT, rel TEXT, obj TEXT,
+  valid_from TEXT, valid_to TEXT, recorded_at TEXT DEFAULT (datetime('now')), source TEXT);
+CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(subj, rel, obj);
+"""
+
+DEFAULT_TYPES = [("Person",None),("Agent",None),("Project",None),("Tool",None),
+ ("Platform",None),("Account",None),("Rule",None),("Failure",None),("Task",None)]
+DEFAULT_RELATIONS = [
+ ("worksOn","Person","Project","workedOnBy",0,0),("workedOnBy","Project","Person","worksOn",0,0),
+ ("uses","Agent","Tool","usedBy",0,0),("usedBy","Tool","Agent","uses",0,0),
+ ("dependsOn","Project","Tool","dependedOnBy",1,0),("dependedOnBy","Tool","Project","dependsOn",0,0),
+ ("hasAccount","Person","Account","accountOf",0,0),("accountOf","Account","Person","hasAccount",0,0),
+ ("blockedBy","Project","Failure","blocks",0,0),("blocks","Failure","Project","blockedBy",0,0),
+ ("governedBy","Project","Rule","governs",0,0),("governs","Rule","Project","governedBy",0,0),
+ ("relatedTo","Project","Project","relatedTo",0,1)]
+
+class OntologyMemory:
+    def __init__(self, path="brain.db"):
+        self.c = sqlite3.connect(path); self.c.row_factory = sqlite3.Row
+        self.c.executescript(SCHEMA)
+        self.c.executemany("INSERT OR IGNORE INTO types VALUES (?,?)", DEFAULT_TYPES)
+        self.c.executemany("INSERT OR IGNORE INTO relations VALUES (?,?,?,?,?,?)", DEFAULT_RELATIONS)
+        self.c.commit()
+    def entity(self, eid, etype, label=None):
+        self.c.execute("INSERT OR REPLACE INTO entities VALUES (?,?,?)", (eid, etype, label or eid)); self.c.commit()
+    def fact(self, subj, rel, obj, valid_from, valid_to=None, source="manual"):
+        cur = self.c.execute("INSERT INTO facts(subj,rel,obj,valid_from,valid_to,source) VALUES (?,?,?,?,?,?)",
+                             (subj, rel, obj, valid_from, valid_to, source))
+        self.c.execute("INSERT INTO facts_fts VALUES (?,?,?)", (subj, rel, obj)); self.c.commit()
+        return cur.lastrowid
+    def close_fact(self, subj, rel, obj, valid_to):
+        """Bitemporal close: never delete, just end validity."""
+        self.c.execute("UPDATE facts SET valid_to=? WHERE subj=? AND rel=? AND obj=? AND valid_to IS NULL",
+                       (valid_to, subj, rel, obj)); self.c.commit()
+    def query(self, subj=None, rel=None, obj=None, at=None):
+        q = "SELECT subj,rel,obj,valid_from,valid_to FROM facts WHERE 1=1"; args=[]
+        for col,val in (("subj",subj),("rel",rel),("obj",obj)):
+            if val: q += f" AND {col}=?"; args.append(val)
+        if at: q += " AND valid_from<=? AND (valid_to IS NULL OR valid_to>?)"; args += [at, at]
+        else: q += " AND valid_to IS NULL"
+        return [dict(r) for r in self.c.execute(q, args)]
+    def infer_inverse(self):
+        """Every explicit fact yields its inverse relation for free."""
+        return [dict(r) for r in self.c.execute(
+          "SELECT f.obj AS subj, r.inverse AS rel, f.subj AS obj FROM facts f "
+          "JOIN relations r ON f.rel=r.name WHERE r.inverse IS NOT NULL AND f.valid_to IS NULL")]
+    def infer_transitive(self, rel="dependsOn"):
+        return [dict(r) for r in self.c.execute(
+          "WITH RECURSIVE reach(a,b,d) AS ("
+          " SELECT subj,obj,1 FROM facts WHERE rel=? AND valid_to IS NULL"
+          " UNION SELECT reach.a,f.obj,reach.d+1 FROM reach JOIN facts f"
+          "   ON f.subj=reach.b AND f.rel=? AND f.valid_to IS NULL)"
+          " SELECT a AS subj, ? AS rel, b AS obj, d AS depth FROM reach", (rel, rel, rel))]
+    def search(self, text):
+        return [dict(r) for r in self.c.execute(
+          "SELECT subj,rel,obj FROM facts_fts WHERE facts_fts MATCH ?", (text,))]
+
+if __name__ == "__main__":
+    m = OntologyMemory(":memory:")
+    m.entity("alice","Person"); m.entity("demo","Project"); m.entity("sqlite","Tool")
+    m.fact("alice","worksOn","demo","2026-01-01")
+    m.fact("demo","dependsOn","sqlite","2026-01-01")
+    print("explicit:", m.query(subj="alice"))
+    print("inverse :", m.infer_inverse())
+    print("search  :", m.search("sqlite"))
