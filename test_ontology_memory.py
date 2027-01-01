@@ -91,3 +91,76 @@ class ContradictionT(unittest.TestCase):
                 m.set_functional("nope")
         finally:
             os.unlink(p)
+
+class SearchT(unittest.TestCase):
+    def setUp(self):
+        self.m = OntologyMemory(":memory:")
+        self.m.entity("记忆系统", "Project"); self.m.entity("keenable", "Platform")
+        self.m.fact("alice", "worksOn", "记忆系统", "2026-01-01")
+        self.m.fact("acct", "claimedFrom", "keenable", "2026-12-29")
+        self.m.fact("acct", "expiresOn", "到期提醒", "2026-12-29")
+    def test_cjk_substring_any_length(self):
+        for q in ("记", "记忆", "忆系", "记忆系统", "到期"):
+            self.assertTrue(self.m.search(q), q)
+        self.assertEqual(self.m.search("记系"), [])  # not a substring
+    def test_latin_prefix_and_mixed(self):
+        self.assertTrue(self.m.search("kee"))
+        self.assertTrue(self.m.search("keenable"))
+        self.assertTrue(self.m.search("acct 到期"))
+        self.assertEqual(self.m.search("keenable 记忆"), [])  # AND across facts
+        self.assertEqual(self.m.search(""), [])
+    def test_old_db_fts_rebuilt_on_open(self):
+        import os, sqlite3, tempfile
+        fd, p = tempfile.mkstemp(suffix=".db"); os.close(fd); os.unlink(p)
+        try:
+            m = OntologyMemory(p)
+            m.fact("alice", "worksOn", "记忆系统", "2026-01-01")
+            # Simulate a pre-bigram index: whole CJK run as one token.
+            m.c.execute("DELETE FROM facts_fts")
+            m.c.execute("INSERT INTO facts_fts(rowid,subj,rel,obj) VALUES (1,'alice','worksOn','记忆系统')")
+            m.c.execute("PRAGMA user_version=1"); m.c.commit(); m.c.close()
+            m2 = OntologyMemory(p)
+            self.assertTrue(m2.search("记忆"))
+            self.assertEqual(m2.c.execute("PRAGMA user_version").fetchone()[0], 2)
+        finally:
+            os.unlink(p)
+
+class ExportRoundTripT(unittest.TestCase):
+    def _seed(self):
+        m = OntologyMemory(":memory:")
+        m.add_type("Vendor", "Platform")
+        m.add_relation("billedBy", "Account", "Vendor", inverse="bills", functional=True)
+        m.add_relation("peerOf", "Vendor", "Vendor", symmetric=True)
+        m.set_functional("expiresOn", False)  # toggle off a default
+        m.entity("acct", "Account"); m.entity("v1", "Vendor"); m.entity("v2", "Vendor")
+        m.entity("d1", "Deadline"); m.entity("d2", "Deadline")
+        m.fact("acct", "billedBy", "v1", "2027-01-01")
+        m.fact("acct", "billedBy", "v2", "2027-01-01")
+        m.fact("acct", "expiresOn", "d1", "2027-01-01")
+        m.fact("acct", "expiresOn", "d2", "2027-01-01")
+        m.touch("acct", "acct")
+        return m
+    def test_schema_and_state_survive_round_trip(self):
+        m = self._seed()
+        m2 = OntologyMemory.import_json(":memory:", m.export_json())
+        self.assertEqual(m2.check_consistency(), [])
+        # custom functional relation still scanned; toggled-off default stays off
+        self.assertEqual([c["rel"] for c in m2.contradictions()], ["billedBy"])
+        rel = dict(m2.c.execute("SELECT * FROM relations WHERE name='peerOf'").fetchone())
+        self.assertEqual(rel["symmetric"], 1)
+        typ = dict(m2.c.execute("SELECT * FROM types WHERE name='Vendor'").fetchone())
+        self.assertEqual(typ["parent"], "Platform")
+        self.assertEqual(m2.retention("acct")["hits"], 2)
+        rec = [r[0] for r in m.c.execute("SELECT recorded_at FROM facts ORDER BY id")]
+        rec2 = [r[0] for r in m2.c.execute("SELECT recorded_at FROM facts ORDER BY id")]
+        self.assertEqual(rec, rec2)
+    def test_old_format_still_imports(self):
+        import json
+        old = json.dumps({"entities": [{"id": "a", "type": "Person", "label": "a"},
+                                        {"id": "p", "type": "Project", "label": "p"}],
+                          "facts": [{"subj": "a", "rel": "worksOn", "obj": "p",
+                                     "valid_from": "2026-01-01", "valid_to": None}],
+                          "aliases": []})
+        m = OntologyMemory.import_json(":memory:", old)
+        self.assertEqual(m.check_consistency(), [])
+        self.assertEqual(len(m.query(subj="a")), 1)

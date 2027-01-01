@@ -34,6 +34,66 @@ DEFAULT_RELATIONS = [
  ("claimedFrom","Account","Platform",None,0,0,1),("publishesOn","Project","Platform",None,0,0,0),
  ("sellsOn","Project","Platform",None,0,0,1)]
 
+def _is_cjk(ch):
+    o = ord(ch)
+    return (0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or
+            0x3040 <= o <= 0x30FF or 0xAC00 <= o <= 0xD7AF or
+            0xF900 <= o <= 0xFAFF)
+
+def _cjk_tokens(run):
+    """Interleaved unigram+bigram tokens for a CJK run (Lucene
+    CJKAnalyzer semantics): 记忆系统 -> 记 记忆 忆 忆系 系 系统 统.
+    A query transformed the same way is an FTS phrase, i.e. exact
+    substring matching at any length, single characters included --
+    where unicode61 indexes a whole CJK run as one token (2-char
+    words never match) and trigram needs >=3 chars."""
+    out = []
+    for i, ch in enumerate(run):
+        out.append(ch)
+        if i + 1 < len(run):
+            out.append(ch + run[i + 1])
+    return out
+
+def _fts_text(text):
+    """Index-side transform: expand CJK runs into _cjk_tokens,
+    leave everything else untouched."""
+    out, run = [], []
+    def flush():
+        if run:
+            out.append(" " + " ".join(_cjk_tokens(run)) + " ")
+            run.clear()
+    for ch in text or "":
+        if _is_cjk(ch):
+            run.append(ch)
+        else:
+            flush(); out.append(ch)
+    flush()
+    return "".join(out)
+
+def _fts_query(text):
+    """Query-side transform, mirroring _fts_text: CJK runs become
+    quoted token phrases (exact substring), other chunks become
+    quoted prefix terms so half-remembered Latin names still hit."""
+    parts = []
+    for term in text.split():
+        buf, run = [], []
+        def flush_run():
+            if run:
+                parts.append('"' + " ".join(_cjk_tokens(run)) + '"')
+                run.clear()
+        def flush_buf():
+            chunk = "".join(buf); buf.clear()
+            if any(c.isalnum() for c in chunk):
+                parts.append('"' + chunk.replace('"', '""') + '"*')
+        for ch in term:
+            if _is_cjk(ch):
+                flush_buf(); run.append(ch)
+            else:
+                flush_run(); buf.append(ch)
+        flush_buf(); flush_run()
+    return " ".join(parts)
+
+
 class OntologyMemory:
     def __init__(self, path="brain.db"):
         self.c = sqlite3.connect(path)
@@ -60,6 +120,17 @@ class OntologyMemory:
                            % ",".join("?" * len(self.functional_relations)),
                            self.functional_relations)
             self.c.execute("PRAGMA user_version=1")
+        if self.c.execute("PRAGMA user_version").fetchone()[0] < 2:
+            # One-time FTS rebuild: rows indexed before CJK bigram
+            # expansion hold whole CJK runs as single tokens, so
+            # substring search could never match them.
+            rows = self.c.execute("SELECT id,subj,rel,obj FROM facts").fetchall()
+            self.c.execute("DELETE FROM facts_fts")
+            self.c.executemany(
+                "INSERT INTO facts_fts(rowid,subj,rel,obj) VALUES (?,?,?,?)",
+                [(r[0], _fts_text(r[1]), _fts_text(r[2]), _fts_text(r[3]))
+                 for r in rows])
+            self.c.execute("PRAGMA user_version=2")
         self.c.commit()
     def entity(self, eid, etype, label=None):
         self.c.execute("INSERT OR REPLACE INTO entities VALUES (?,?,?)", (eid, etype, label or eid)); self.c.commit()
@@ -75,7 +146,7 @@ class OntologyMemory:
         cur = self.c.execute("INSERT INTO facts(subj,rel,obj,valid_from,valid_to,source,confidence) VALUES (?,?,?,?,?,?,?)",
                              (subj, rel, obj, valid_from, valid_to, source, confidence))
         self.c.execute("INSERT INTO facts_fts(rowid,subj,rel,obj) VALUES (?,?,?,?)",
-                       (cur.lastrowid, subj, rel, obj)); self.c.commit()
+                       (cur.lastrowid, _fts_text(subj), _fts_text(rel), _fts_text(obj))); self.c.commit()
         self._version += 1
         return cur.lastrowid
     def close_fact(self, subj, rel, obj, valid_to):
@@ -186,8 +257,12 @@ class OntologyMemory:
         return [f"{n} [{t}] {c} facts" for n, t, c in rows]
 
     def search(self, text):
-        # Quote each term so hyphens/dates are literal, not FTS syntax.
-        q = " ".join('"' + t.replace('"', '""') + '"' for t in text.split())
+        """Full-text search over active facts. CJK terms match as
+        exact substrings at any length (see _cjk_tokens); Latin
+        terms match by prefix. Terms are ANDed."""
+        q = _fts_query(text)
+        if not q:
+            return []
         return [dict(r) for r in self.c.execute(
           "SELECT f.subj,f.rel,f.obj,f.valid_from,f.valid_to,f.source "
           "FROM facts_fts JOIN facts f ON f.id=facts_fts.rowid "
@@ -273,9 +348,9 @@ class OntologyMemory:
         """Open type registry: real memory invents types faster than
         any fixed list. Register at runtime, persisted in the DB."""
         self.c.execute("INSERT OR IGNORE INTO types VALUES (?,?)", (name, parent)); self.c.commit()
-    def add_relation(self, name, domain, range_, inverse=None, transitive=False, functional=False):
-        self.c.execute("INSERT OR IGNORE INTO relations(name,domain,range,inverse,transitive,symmetric,functional) VALUES (?,?,?,?,?,0,?)",
-                       (name, domain, range_, inverse, int(transitive), int(functional))); self.c.commit()
+    def add_relation(self, name, domain, range_, inverse=None, transitive=False, functional=False, symmetric=False):
+        self.c.execute("INSERT OR IGNORE INTO relations(name,domain,range,inverse,transitive,symmetric,functional) VALUES (?,?,?,?,?,?,?)",
+                       (name, domain, range_, inverse, int(transitive), int(symmetric), int(functional))); self.c.commit()
     def set_functional(self, name, functional=True):
         """Declare an existing relation single-valued (or not).
         Only functional relations are contradiction-scanned."""
@@ -350,24 +425,54 @@ class OntologyMemory:
                 out.append(r)
         return sorted(out, key=lambda x: x["strength"])
     def export_json(self):
-        """Portable dump: entities, facts, aliases. Your memory is
+        """Portable dump: schema (types, relations) plus entities,
+        facts, aliases, heat. Schema travels with the data
+        (pg_dump-style): exporting instances without the ontology
+        they use would re-import as unknown_relation noise and a
+        silently different contradiction scan. Your memory is
         yours, one file in, one JSON out, no lock-in."""
         import json
         return json.dumps({
+            "version": 2,
+            "types": [dict(r) for r in self.c.execute("SELECT name,parent FROM types")],
+            "relations": [dict(r) for r in self.c.execute(
+                "SELECT name,domain,range,inverse,transitive,symmetric,functional FROM relations")],
             "entities": [dict(r) for r in self.c.execute("SELECT id,type,label FROM entities")],
             "facts": [dict(r) for r in self.c.execute(
-                "SELECT subj,rel,obj,valid_from,valid_to,source,confidence FROM facts")],
+                "SELECT subj,rel,obj,valid_from,valid_to,recorded_at,source,confidence FROM facts")],
             "aliases": [dict(r) for r in self.c.execute("SELECT alias,entity FROM aliases")],
+            "heat": [dict(r) for r in self.c.execute("SELECT entity,hits,last_hit FROM heat")],
         }, ensure_ascii=False, indent=1)
     @classmethod
     def import_json(cls, path, text):
         import json
         data = json.loads(text); m = cls(path)
+        # Schema first, dump-restore semantics: exported definitions
+        # replace the seeded defaults, so a set_functional() toggle
+        # or a custom type/relation survives the round trip.
+        # Older exports without a schema section still import
+        # against the defaults.
+        for t in data.get("types", []):
+            m.c.execute("INSERT OR REPLACE INTO types VALUES (?,?)", (t["name"], t.get("parent")))
+        for r in data.get("relations", []):
+            m.c.execute("INSERT OR REPLACE INTO relations"
+                        "(name,domain,range,inverse,transitive,symmetric,functional)"
+                        " VALUES (?,?,?,?,?,?,?)",
+                        (r["name"], r.get("domain"), r.get("range"), r.get("inverse"),
+                         int(r.get("transitive") or 0), int(r.get("symmetric") or 0),
+                         int(r.get("functional") or 0)))
+        m.c.commit()
         for e in data["entities"]: m.entity(e["id"], e["type"], e.get("label"))
         for a in data.get("aliases", []): m.alias(a["alias"], a["entity"])
         for f in data["facts"]:
-            m.fact(f["subj"], f["rel"], f["obj"], f["valid_from"], f["valid_to"],
-                   source=f.get("source", "import"), confidence=f.get("confidence", 1.0))
+            fid = m.fact(f["subj"], f["rel"], f["obj"], f["valid_from"], f["valid_to"],
+                         source=f.get("source", "import"), confidence=f.get("confidence", 1.0))
+            if f.get("recorded_at"):
+                m.c.execute("UPDATE facts SET recorded_at=? WHERE id=?", (f["recorded_at"], fid))
+        for h in data.get("heat", []):
+            m.c.execute("INSERT OR REPLACE INTO heat VALUES (?,?,?)",
+                        (h["entity"], h.get("hits", 0), h.get("last_hit")))
+        m.c.commit()
         return m
 
 def _cli():
