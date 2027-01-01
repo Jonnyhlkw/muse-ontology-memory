@@ -40,3 +40,16 @@ class T(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+class SimilarCacheT(unittest.TestCase):
+    def test_cache_invalidates_on_write_and_close(self):
+        m = OntologyMemory(":memory:")
+        m.entity("keenable", "Platform"); m.entity("acct", "Account")
+        m.fact("acct", "claimedFrom", "keenable", "2026-12-29")
+        self.assertTrue(m.similar("keenable"))
+        m.fact("acct", "hasQuota", "keenable-quota", "2026-12-29")
+        hits = {(h["subj"], h["obj"]) for h in m.similar("keenable quota")}
+        self.assertIn(("acct", "keenable-quota"), hits)
+        m.close_fact("acct", "hasQuota", "keenable-quota", "2027-01-01")
+        hits = {(h["subj"], h["obj"]) for h in m.similar("keenable quota")}
+        self.assertNotIn(("acct", "keenable-quota"), hits)

@@ -36,6 +36,8 @@ class OntologyMemory:
     def __init__(self, path="brain.db"):
         self.c = sqlite3.connect(path)
         self.functional_relations = ["expiresOn", "hasQuota", "claimedFrom", "sellsOn"]
+        self._version = 0
+        self._sim_cache = None
         self.c.row_factory = sqlite3.Row
         self.c.executescript(SCHEMA)
         cols = [r[1] for r in self.c.execute("PRAGMA table_info(facts)")]
@@ -63,11 +65,13 @@ class OntologyMemory:
                              (subj, rel, obj, valid_from, valid_to, source, confidence))
         self.c.execute("INSERT INTO facts_fts(rowid,subj,rel,obj) VALUES (?,?,?,?)",
                        (cur.lastrowid, subj, rel, obj)); self.c.commit()
+        self._version += 1
         return cur.lastrowid
     def close_fact(self, subj, rel, obj, valid_to):
         """Bitemporal close: never delete, just end validity."""
         self.c.execute("UPDATE facts SET valid_to=? WHERE subj=? AND rel=? AND obj=? AND valid_to IS NULL",
                        (valid_to, subj, rel, obj)); self.c.commit()
+        self._version += 1
     def query(self, subj=None, rel=None, obj=None, at=None, min_confidence=0.0):
         if subj: subj = self.resolve(subj)
         if obj: obj = self.resolve(obj)
@@ -181,7 +185,13 @@ class OntologyMemory:
     def similar(self, text, top=5):
         """Fuzzy retrieval: character n-gram TF-IDF cosine over active
         facts, no embeddings, no API key. Catches typos, synonyms and
-        half-remembered names that exact FTS misses."""
+        half-remembered names that exact FTS misses.
+
+        An in-memory inverted index (gram -> fact postings, with
+        precomputed IDF doc norms) is built once and reused until a
+        fact is written or closed. Only facts sharing a gram with the
+        query are rescored; zero shared grams means zero score, so
+        results are identical to scanning every fact."""
         import math
         def grams(t):
             t = t.lower(); g = {}
@@ -189,30 +199,40 @@ class OntologyMemory:
                 for i in range(len(t) - n + 1):
                     g[t[i:i+n]] = g.get(t[i:i+n], 0) + 1
             return g
-        docs = [dict(r) for r in self.c.execute(
-            "SELECT subj,rel,obj,source,confidence,valid_from FROM facts WHERE valid_to IS NULL")]
+        if self._sim_cache is None or self._sim_cache[0] != self._version:
+            docs = [dict(r) for r in self.c.execute(
+                "SELECT subj,rel,obj,source,confidence,valid_from FROM facts WHERE valid_to IS NULL")]
+            dg = [grams(f"{d['subj']} {d['rel']} {d['obj']}") for d in docs]
+            df = {}
+            for g in dg:
+                for k in g: df[k] = df.get(k, 0) + 1
+            idf = {k: math.log(1 + len(docs) / v) for k, v in df.items()}
+            postings, norms = {}, []
+            for i, g in enumerate(dg):
+                norms.append(math.sqrt(sum((v * idf[k]) ** 2 for k, v in g.items())) or 1)
+                for k in g: postings.setdefault(k, []).append(i)
+            self._sim_cache = (self._version, docs, dg, idf, postings, norms)
+        _, docs, dg, idf, postings, norms = self._sim_cache
         if not docs: return []
-        dg = [grams(f"{d['subj']} {d['rel']} {d['obj']}") for d in docs]
-        df = {}
-        for g in dg:
-            for k in g: df[k] = df.get(k, 0) + 1
-        def vec(g):
-            return {k: v * math.log(1 + len(docs) / df.get(k, 1)) for k, v in g.items()}
-        qv = vec(grams(text)); qn = math.sqrt(sum(v*v for v in qv.values())) or 1
+        qg = grams(text)
+        if not qg: return []
+        qv = {k: v * idf.get(k, math.log(1 + len(docs))) for k, v in qg.items()}
+        qn = math.sqrt(sum(v*v for v in qv.values())) or 1
+        cand = set()
+        for k in qg: cand.update(postings.get(k, ()))
+        from datetime import date
+        today = date.today()
         scored = []
-        for d, g in zip(docs, dg):
-            dv = vec(g); dn = math.sqrt(sum(v*v for v in dv.values())) or 1
-            score = sum(qv[k] * dv.get(k, 0) for k in qv) / (qn * dn)
-            # Rank by relevance x confidence x recency: a fresh, sure
-            # fact beats a stale guess with the same wording.
-            from datetime import date
+        for i in cand:
+            d, g = docs[i], dg[i]
+            score = sum(qv[k] * g.get(k, 0) * idf.get(k, 0) for k in qv) / (qn * norms[i])
             try:
-                age = max((date.today() - date.fromisoformat(d["valid_from"])).days, 0)
+                age = max((today - date.fromisoformat(d["valid_from"])).days, 0)
             except Exception:
                 age = 0
             rank = score * d["confidence"] * (0.5 ** (age / 180))
-            if score > 0: scored.append({**d, "score": round(rank, 3)})
-        return sorted(scored, key=lambda x: -x["score"])[:top]
+            if score > 0: scored.append((i, {**d, "score": round(rank, 3)}))
+        return [d for _, d in sorted(scored, key=lambda x: (-x[1]["score"], x[0]))[:top]]
 
     def associate(self, seed, top=8, alpha=0.85, steps=30):
         """HippoRAG-style associative recall: personalized PageRank over

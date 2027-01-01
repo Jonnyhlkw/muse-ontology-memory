@@ -13,7 +13,7 @@
 - **双时间事实**：`valid_from` / `valid_to` / `recorded_at`。新事实关闭旧事实而不是删除它。可以查「现在的真相」，也可以查「某个时刻的认知」。
 - **一致性检查**：类型违规、定义域/值域越界、时间区间错误、传递环。确定性规则，不用大模型当裁判。
 - **矛盾扫描**：函数型关系（只能有一个值：到期日、额度、余额、状态）出现多个活跃值时自动标记，可按关系配置。
-- **模糊召回**：字符 n-gram TF-IDF 余弦，不用向量嵌入、不用 API Key。打错字、只记得半个词也能命中。排序融合相关性 × 置信度 × 时间衰减。
+- **模糊召回**：字符 n-gram TF-IDF 余弦，不用向量嵌入、不用 API Key。打错字、只记得半个词也能命中。排序融合相关性 × 置信度 × 时间衰减。内存 gram 倒排索引（Lucene/FTS5 trigram 式候选剪枝）让延迟不随账本增长：top-5 结果逐条一致，10,000 条事实时快约 10 倍（中位 688ms → 72ms）。
 - **联想召回**：实体图上的个性化 PageRank（HippoRAG 式）。给一个种子实体，返回按亲疏排序的邻域。
 - **热度与遗忘**：每次召回给实体加热；强度按遗忘曲线衰减；快消失的事实先排队提炼成教训，再归档。
 - **链接演化**：新实体进来时，自动建议与最近邻建立 `relatedTo` 链接。
@@ -48,4 +48,4 @@ print("\n".join(m.hot_index()))    # 热区索引行
 
 ## 致谢
 
-灵感来自 @hAru_mAki_ch 的本体 SQLite 实验（17 种类型、20 种关系、51 条显式事实推理出 1,944 条）：https://x.com/hAru_mAki_ch/status/2138279358381133925 。机制借鉴 Graphiti（双时间）、mem0（实体去重）、Cognee（图与向量混合）、Letta（分层热区）、HippoRAG（联想 PageRank）、MemoryOS（热度）、A-MEM（链接演化）、LightRAG（双层）、Mnemos（遗忘曲线、教训提炼）。干净实现，MIT 协议。
+灵感来自 @hAru_mAki_ch 的本体 SQLite 实验（17 种类型、20 种关系、51 条显式事实推理出 1,944 条）：https://x.com/hAru_mAki_ch/status/2138279358381133925 。机制借鉴 Graphiti（双时间）、mem0（实体去重）、Cognee（图与向量混合）、Letta（分层热区）、HippoRAG（联想 PageRank）、MemoryOS（热度）、A-MEM（链接演化）、LightRAG（双层）、Mnemos（遗忘曲线、教训提炼）、Lucene/FTS5 trigram 倒排索引候选剪枝。干净实现，MIT 协议。

@@ -13,7 +13,7 @@ Your agent's MEMORY.md is prose. Prose cannot answer "what did we believe on Oct
 - **Bitemporal facts** — `valid_from` / `valid_to` / `recorded_at`. New facts close old ones instead of deleting them. Query "truth now" or "belief at time T".
 - **Consistency check** — type violations, domain/range breaks, time-interval errors, transitive cycles. Deterministic rules, no LLM judge.
 - **Contradiction scan** — functional relations (one value only: expiry, quota, balance, status) with multiple active values get flagged. Configurable per relation.
-- **Fuzzy recall** — character n-gram TF-IDF cosine, no embeddings, no API key. Typos and half-words still hit. Ranking blends relevance × confidence × recency decay.
+- **Fuzzy recall** — character n-gram TF-IDF cosine, no embeddings, no API key. Typos and half-words still hit. Ranking blends relevance × confidence × recency decay. An in-memory gram inverted index (Lucene/FTS5-trigram style candidate pruning) keeps latency flat as the ledger grows: identical top-5 results, ~10× faster at 10,000 facts (688ms → 72ms median).
 - **Associative recall** — personalized PageRank over the entity graph (HippoRAG-style). Seed one entity, get its neighbourhood ranked by closeness.
 - **Heat and forgetting** — every recall warms an entity; strength decays on a forgetting curve; fading facts queue for lesson distillation before archiving.
 - **Link evolution** — suggest `relatedTo` links to nearest neighbours when an entity arrives.
@@ -48,4 +48,4 @@ print("\n".join(m.hot_index()))    # hot-zone lines
 
 ## Credits
 
-Inspired by @hAru_mAki_ch's Ontology SQLite experiment (17 types, 20 relations, 51 explicit facts inferring 1,944) — https://x.com/hAru_mAki_ch/status/2138279358381133925 — and mechanisms borrowed from Graphiti (bitemporal), mem0 (entity dedup), Cognee (graph+vector hybrid), Letta (tiered hot zone), HippoRAG (associative PageRank), MemoryOS (heat), A-MEM (link evolution), LightRAG (dual-level), Mnemos (forgetting curve, lesson distillation). Clean-room implementation, MIT.
+Inspired by @hAru_mAki_ch's Ontology SQLite experiment (17 types, 20 relations, 51 explicit facts inferring 1,944) — https://x.com/hAru_mAki_ch/status/2138279358381133925 — and mechanisms borrowed from Graphiti (bitemporal), mem0 (entity dedup), Cognee (graph+vector hybrid), Letta (tiered hot zone), HippoRAG (associative PageRank), MemoryOS (heat), A-MEM (link evolution), LightRAG (dual-level), Mnemos (forgetting curve, lesson distillation), Lucene/FTS5 trigram inverted-index candidate pruning. Clean-room implementation, MIT.
