@@ -53,3 +53,41 @@ class SimilarCacheT(unittest.TestCase):
         m.close_fact("acct", "hasQuota", "keenable-quota", "2027-01-01")
         hits = {(h["subj"], h["obj"]) for h in m.similar("keenable quota")}
         self.assertNotIn(("acct", "keenable-quota"), hits)
+
+class ContradictionT(unittest.TestCase):
+    def test_default_functional_conflict_detected(self):
+        m = OntologyMemory(":memory:")
+        m.entity("acct", "Account")
+        m.fact("acct", "expiresOn", "d1", "2026-01-01")
+        m.fact("acct", "expiresOn", "d2", "2026-02-01")
+        hits = m.contradictions()
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["n"], 2)
+    def test_duplicate_same_value_is_not_contradiction(self):
+        m = OntologyMemory(":memory:")
+        m.fact("acct", "expiresOn", "d1", "2026-01-01")
+        m.fact("acct", "expiresOn", "d1", "2026-02-01")
+        self.assertEqual(m.contradictions(), [])
+    def test_multivalued_and_closed_not_flagged(self):
+        m = OntologyMemory(":memory:")
+        m.fact("alice", "hasAccount", "a1", "2026-01-01")
+        m.fact("alice", "hasAccount", "a2", "2026-01-01")
+        m.fact("acct", "expiresOn", "d1", "2026-01-01")
+        m.close_fact("acct", "expiresOn", "d1", "2026-06-01")
+        m.fact("acct", "expiresOn", "d2", "2026-06-01")
+        self.assertEqual(m.contradictions(), [])
+    def test_set_functional_toggle_persists(self):
+        import os, tempfile
+        fd, p = tempfile.mkstemp(suffix=".db"); os.close(fd); os.unlink(p)
+        try:
+            m = OntologyMemory(p)
+            m.fact("acct", "expiresOn", "d1", "2026-01-01")
+            m.fact("acct", "expiresOn", "d2", "2026-02-01")
+            self.assertEqual(len(m.contradictions()), 1)
+            m.set_functional("expiresOn", False)
+            self.assertEqual(m.contradictions(), [])
+            self.assertEqual(OntologyMemory(p).contradictions(), [])
+            with self.assertRaises(ValueError):
+                m.set_functional("nope")
+        finally:
+            os.unlink(p)

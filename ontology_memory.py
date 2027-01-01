@@ -20,17 +20,19 @@ CREATE INDEX IF NOT EXISTS idx_facts_rel ON facts(rel, valid_to);
 DEFAULT_TYPES = [("Person",None),("Agent",None),("Project",None),("Tool",None),
  ("Platform","Tool"),("Channel","Platform"),("Account",None),("Rule",None),
  ("Failure",None),("Task",None),("Deadline",None),("Quota",None)]
+# (name, domain, range, inverse, transitive, symmetric, functional)
+# functional = OWL FunctionalProperty: at most one distinct active value.
 DEFAULT_RELATIONS = [
- ("worksOn","Person","Project","workedOnBy",0,0),("workedOnBy","Project","Person","worksOn",0,0),
- ("uses","Agent","Tool","usedBy",0,0),("usedBy","Tool","Agent","uses",0,0),
- ("dependsOn","Project","Tool","dependedOnBy",1,0),("dependedOnBy","Tool","Project","dependsOn",0,0),
- ("hasAccount","Person","Account","accountOf",0,0),("accountOf","Account","Person","hasAccount",0,0),
- ("blockedBy","Project","Failure","blocks",0,0),("blocks","Failure","Project","blockedBy",0,0),
- ("governedBy","Project","Rule","governs",0,0),("governs","Rule","Project","governedBy",0,0),
- ("relatedTo","Project","Project","relatedTo",0,1),
- ("expiresOn","Account","Deadline",None,0,0),("hasQuota","Account","Quota",None,0,0),
- ("claimedFrom","Account","Platform",None,0,0),("publishesOn","Project","Platform",None,0,0),
- ("sellsOn","Project","Platform",None,0,0)]
+ ("worksOn","Person","Project","workedOnBy",0,0,0),("workedOnBy","Project","Person","worksOn",0,0,0),
+ ("uses","Agent","Tool","usedBy",0,0,0),("usedBy","Tool","Agent","uses",0,0,0),
+ ("dependsOn","Project","Tool","dependedOnBy",1,0,0),("dependedOnBy","Tool","Project","dependsOn",0,0,0),
+ ("hasAccount","Person","Account","accountOf",0,0,0),("accountOf","Account","Person","hasAccount",0,0,0),
+ ("blockedBy","Project","Failure","blocks",0,0,0),("blocks","Failure","Project","blockedBy",0,0,0),
+ ("governedBy","Project","Rule","governs",0,0,0),("governs","Rule","Project","governedBy",0,0,0),
+ ("relatedTo","Project","Project","relatedTo",0,1,0),
+ ("expiresOn","Account","Deadline",None,0,0,1),("hasQuota","Account","Quota",None,0,0,1),
+ ("claimedFrom","Account","Platform",None,0,0,1),("publishesOn","Project","Platform",None,0,0,0),
+ ("sellsOn","Project","Platform",None,0,0,1)]
 
 class OntologyMemory:
     def __init__(self, path="brain.db"):
@@ -46,9 +48,18 @@ class OntologyMemory:
         rcols = [r[1] for r in self.c.execute("PRAGMA table_info(relations)")]
         if "functional" not in rcols:
             self.c.execute("ALTER TABLE relations ADD COLUMN functional INTEGER DEFAULT 0")
-            self.c.execute("UPDATE relations SET functional=1 WHERE name IN ('expiresOn','hasQuota','claimedFrom','sellsOn')")
         self.c.executemany("INSERT OR IGNORE INTO types VALUES (?,?)", DEFAULT_TYPES)
-        self.c.executemany("INSERT OR IGNORE INTO relations(name,domain,range,inverse,transitive,symmetric) VALUES (?,?,?,?,?,?)", DEFAULT_RELATIONS)
+        self.c.executemany("INSERT OR IGNORE INTO relations(name,domain,range,inverse,transitive,symmetric,functional) VALUES (?,?,?,?,?,?,?)", DEFAULT_RELATIONS)
+        if self.c.execute("PRAGMA user_version").fetchone()[0] < 1:
+            # One-time repair: DBs seeded before functional was part of
+            # the seed rows have functional=0 on every default relation,
+            # which silently disabled contradictions(). user_version
+            # marks the repair done so a later set_functional() choice
+            # is never overwritten on reopen.
+            self.c.execute("UPDATE relations SET functional=1 WHERE name IN (%s)"
+                           % ",".join("?" * len(self.functional_relations)),
+                           self.functional_relations)
+            self.c.execute("PRAGMA user_version=1")
         self.c.commit()
     def entity(self, eid, etype, label=None):
         self.c.execute("INSERT OR REPLACE INTO entities VALUES (?,?,?)", (eid, etype, label or eid)); self.c.commit()
@@ -265,16 +276,27 @@ class OntologyMemory:
     def add_relation(self, name, domain, range_, inverse=None, transitive=False, functional=False):
         self.c.execute("INSERT OR IGNORE INTO relations(name,domain,range,inverse,transitive,symmetric,functional) VALUES (?,?,?,?,?,0,?)",
                        (name, domain, range_, inverse, int(transitive), int(functional))); self.c.commit()
+    def set_functional(self, name, functional=True):
+        """Declare an existing relation single-valued (or not).
+        Only functional relations are contradiction-scanned."""
+        cur = self.c.execute("UPDATE relations SET functional=? WHERE name=?",
+                             (int(functional), name))
+        if cur.rowcount == 0:
+            raise ValueError(f"unknown relation: {name}")
+        self.c.commit()
     def contradictions(self):
-        """Same subject+relation, multiple active objects: the classic
-        new-fact-vs-old-fact fight. Surface it instead of silently
-        believing both."""
-        # Only functional relations can contradict; hasAccount/uses
-        # are legitimately multi-valued.
+        """Same subject+functional relation, multiple distinct active
+        values: the classic new-fact-vs-old-fact fight. Surface it
+        instead of silently believing both. A repeated identical value
+        is a duplicate (check_consistency flags it), not a
+        contradiction; multi-valued relations never flag."""
         functional = tuple(r[0] for r in self.c.execute(
             "SELECT name FROM relations WHERE functional=1"))
+        if not functional:
+            return []
         rows = self.c.execute(
-            "SELECT subj,rel,GROUP_CONCAT(obj) AS objs,COUNT(*) AS n FROM facts "
+            "SELECT subj,rel,GROUP_CONCAT(DISTINCT obj) AS objs,"
+            "COUNT(DISTINCT obj) AS n FROM facts "
             "WHERE valid_to IS NULL AND rel IN (%s) GROUP BY subj,rel HAVING n>1"
             % ",".join("?" * len(functional)), functional)
         return [dict(r) for r in rows]
