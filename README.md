@@ -1,5 +1,7 @@
 # muse-ontology-memory
 
+English | [简体中文](README.zh-CN.md)
+
 Ontology SQLite memory for AI agents: typed relations, inference, bitemporal facts, contradiction scanning, fuzzy recall, associative recall, heat and forgetting — in one file, zero dependencies.
 
 Your agent's MEMORY.md is prose. Prose cannot answer "what did we believe on Oct 1?", "which facts contradict each other?", or "what is connected to this account through two hops?" This ledger can, with plain SQL.
