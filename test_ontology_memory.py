@@ -164,3 +164,42 @@ class ExportRoundTripT(unittest.TestCase):
         m = OntologyMemory.import_json(":memory:", old)
         self.assertEqual(m.check_consistency(), [])
         self.assertEqual(len(m.query(subj="a")), 1)
+
+class McpWireT(unittest.TestCase):
+    """Bad calls must not kill the MCP server: protocol errors get
+    JSON-RPC error frames, tool errors get isError results, and the
+    next request is still answered (official MCP SDK semantics)."""
+    def _run(self, lines):
+        import json, os, subprocess, sys
+        here = os.path.dirname(os.path.abspath(__file__))
+        inp = "\n".join(l if isinstance(l, str) else json.dumps(l)
+                        for l in lines) + "\n"
+        p = subprocess.run([sys.executable, "mcp_server.py", ":memory:"],
+                           input=inp, capture_output=True, text=True,
+                           cwd=here, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return [json.loads(l) for l in p.stdout.strip().splitlines()]
+    def test_bad_calls_do_not_kill_server(self):
+        out = self._run([
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}},
+            {"jsonrpc":"2.0","method":"notifications/initialized"},
+            {"jsonrpc":"2.0","id":2,"method":"tools/call",
+             "params":{"name":"memory_nope","arguments":{}}},
+            {"jsonrpc":"2.0","id":3,"method":"tools/call",
+             "params":{"name":"memory_similar","arguments":{}}},
+            {"jsonrpc":"2.0","id":4,"method":"tools/call",
+             "params":{"name":"memory_similar","arguments":{"text":42}}},
+            "not json",
+            {"jsonrpc":"2.0","id":5,"method":"bogus/method"},
+            {"jsonrpc":"2.0","id":6,"method":"ping"},
+            {"jsonrpc":"2.0","id":7,"method":"tools/list"},
+        ])
+        by_id = {r["id"]: r for r in out}
+        self.assertEqual(by_id[2]["error"]["code"], -32602)   # unknown tool
+        self.assertTrue(by_id[3]["result"]["isError"])        # missing arg
+        self.assertIn("text", by_id[3]["result"]["content"][0]["text"])
+        self.assertTrue(by_id[4]["result"]["isError"])        # wrong type
+        self.assertEqual(by_id[None]["error"]["code"], -32700)  # parse error
+        self.assertEqual(by_id[5]["error"]["code"], -32601)   # unknown method
+        self.assertEqual(by_id[6]["result"], {})              # ping
+        self.assertEqual(len(by_id[7]["result"]["tools"]), 7)  # still alive

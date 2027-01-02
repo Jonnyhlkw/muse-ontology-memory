@@ -22,7 +22,7 @@ Your agent's MEMORY.md is prose. Prose cannot answer "what did we believe on Oct
 - **Aliases and confidence** — variant names normalize on write and resolve on read; facts carry confidence, queries filter by it.
 - **CLI** — `python3 ontology_memory.py brain.db query|similar|associate|hot|check|export`
 - **JSON export/import** — schema-in-dump (pg_dump-style): types, relations (functional/transitive/symmetric/inverse), entities, facts with `recorded_at`, aliases and heat all round-trip losslessly, including `set_functional` toggles; older schema-less exports still import. Your memory is yours, no lock-in.
-- **MCP server** — `mcp_server.py`, zero-dependency stdio, 7 tools including writes. Any MCP client can query and update the ledger.
+- **MCP server** — `mcp_server.py`, zero-dependency stdio, 7 tools including writes. Any MCP client can query and update the ledger. Bad calls never kill the server: protocol errors (unknown method/tool, unparseable line) return JSON-RPC error frames, tool errors (missing/invalid arguments) return `isError` results naming the problem — official MCP SDK error-channel semantics, hand-written.
 
 Stress tested at 10,000 facts: exact query 1ms, fuzzy recall ~0.5s, associative recall ~0.1s, hot index 17ms.
 
@@ -49,4 +49,4 @@ print("\n".join(m.hot_index()))    # hot-zone lines
 
 ## Credits
 
-Inspired by @hAru_mAki_ch's Ontology SQLite experiment (17 types, 20 relations, 51 explicit facts inferring 1,944) — https://x.com/hAru_mAki_ch/status/2138279358381133925 — and mechanisms borrowed from Graphiti (bitemporal), mem0 (entity dedup), Cognee (graph+vector hybrid), Letta (tiered hot zone), HippoRAG (associative PageRank), MemoryOS (heat), A-MEM (link evolution), LightRAG (dual-level), Mnemos (forgetting curve, lesson distillation), Lucene/FTS5 trigram inverted-index candidate pruning, OWL FunctionalProperty semantics (YantrikDB/Cognee-style single-valued-only contradiction flagging), Lucene CJKAnalyzer-style CJK bigram search, pg_dump-style schema-in-dump export (ClawGraph-style full graph + ontology export). Clean-room implementation, MIT.
+Inspired by @hAru_mAki_ch's Ontology SQLite experiment (17 types, 20 relations, 51 explicit facts inferring 1,944) — https://x.com/hAru_mAki_ch/status/2138279358381133925 — and mechanisms borrowed from Graphiti (bitemporal), mem0 (entity dedup), Cognee (graph+vector hybrid), Letta (tiered hot zone), HippoRAG (associative PageRank), MemoryOS (heat), A-MEM (link evolution), LightRAG (dual-level), Mnemos (forgetting curve, lesson distillation), Lucene/FTS5 trigram inverted-index candidate pruning, OWL FunctionalProperty semantics (YantrikDB/Cognee-style single-valued-only contradiction flagging), Lucene CJKAnalyzer-style CJK bigram search, pg_dump-style schema-in-dump export (ClawGraph-style full graph + ontology export), MCP Python SDK dual error-channel semantics. Clean-room implementation, MIT.

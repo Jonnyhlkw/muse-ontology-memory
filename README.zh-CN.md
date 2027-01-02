@@ -22,7 +22,7 @@
 - **别名与置信度**：名称变体写入时归一、读取时解析；事实带置信度，查询可按置信度过滤。
 - **命令行**：`python3 ontology_memory.py brain.db query|similar|associate|hot|check|export`
 - **JSON 导出/导入**：schema 随数据一起导出（pg_dump 式）：类型、关系（functional/transitive/symmetric/inverse）、实体、带 `recorded_at` 的事实、别名与热度全部无损往返，`set_functional` 开关也保留；旧版无 schema 的导出仍可导入。你的记忆是你的，不锁定。
-- **MCP 服务器**：`mcp_server.py`，零依赖 stdio，7 个工具含写入。任何 MCP 客户端都能查询和更新账本。
+- **MCP 服务器**：`mcp_server.py`，零依赖 stdio，7 个工具含写入。任何 MCP 客户端都能查询和更新账本。坏调用打不死服务器：协议错误（未知 method/工具、坏 JSON）返回 JSON-RPC error 帧，工具错误（缺参数/参数类型错）返回点名问题的 `isError` 结果——官方 MCP SDK 双错误通道语义，手写实现。
 
 压测 10,000 条事实：精确查询 1 毫秒，模糊召回约 0.5 秒，联想召回约 0.1 秒，热区索引 17 毫秒。
 
@@ -49,4 +49,4 @@ print("\n".join(m.hot_index()))    # 热区索引行
 
 ## 致谢
 
-灵感来自 @hAru_mAki_ch 的本体 SQLite 实验（17 种类型、20 种关系、51 条显式事实推理出 1,944 条）：https://x.com/hAru_mAki_ch/status/2138279358381133925 。机制借鉴 Graphiti（双时间）、mem0（实体去重）、Cognee（图与向量混合）、Letta（分层热区）、HippoRAG（联想 PageRank）、MemoryOS（热度）、A-MEM（链接演化）、LightRAG（双层）、Mnemos（遗忘曲线、教训提炼）、Lucene/FTS5 trigram 倒排索引候选剪枝、OWL FunctionalProperty 语义（YantrikDB/Cognee 式只标单值关系矛盾）、Lucene CJKAnalyzer 式 CJK bigram 搜索、pg_dump 式 schema-in-dump 导出（ClawGraph 式全图+本体导出）。干净实现，MIT 协议。
+灵感来自 @hAru_mAki_ch 的本体 SQLite 实验（17 种类型、20 种关系、51 条显式事实推理出 1,944 条）：https://x.com/hAru_mAki_ch/status/2138279358381133925 。机制借鉴 Graphiti（双时间）、mem0（实体去重）、Cognee（图与向量混合）、Letta（分层热区）、HippoRAG（联想 PageRank）、MemoryOS（热度）、A-MEM（链接演化）、LightRAG（双层）、Mnemos（遗忘曲线、教训提炼）、Lucene/FTS5 trigram 倒排索引候选剪枝、OWL FunctionalProperty 语义（YantrikDB/Cognee 式只标单值关系矛盾）、Lucene CJKAnalyzer 式 CJK bigram 搜索、pg_dump 式 schema-in-dump 导出（ClawGraph 式全图+本体导出）、MCP Python SDK 双错误通道语义。干净实现，MIT 协议。
